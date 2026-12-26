@@ -39,6 +39,10 @@ pythonw limit-monitor.pyw
 
 Values are read from the Codex app every 3 minutes. No model is called, so checking does not use the limits.
 
+## License
+
+[MIT](LICENSE). If you publish a modified version, please link to this repo.
+
 ---
 
 # 한국어
@@ -81,3 +85,7 @@ pythonw limit-monitor.pyw
 - 전체가 흐림: 새 값을 읽지 못함. 이유는 오른쪽 클릭 메뉴에 나옴.
 
 값은 3분마다 Codex 앱에서 읽는다. 모델을 부르지 않으므로 한도를 쓰지 않는다.
+
+## 라이선스
+
+[MIT](LICENSE). 고친 버전을 공개할 때는 이 repo의 링크를 적어 주세요.
