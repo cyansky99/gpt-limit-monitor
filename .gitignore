@@ -1,0 +1,11 @@
+# 개인 설정과 이 PC의 경로가 든 바로 가기
+settings.json
+settings.json.tmp
+*.lnk
+
+# 디자인 시안
+docs/design/
+
+# 파이썬
+__pycache__/
+*.pyc
