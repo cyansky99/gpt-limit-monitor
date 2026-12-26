@@ -1,55 +1,77 @@
-# GPT 한도 모니터
+# GPT Limit Monitor
 
-GPT Edu의 5시간 한도와 주간 한도를 보여 주는 작은 플로팅 창. (2026-12-26 제작)
+A small floating window for Windows that shows what is left of the GPT 5-hour and weekly limits. Made for GPT Edu. The interface is in Korean.
 
-![펼친 창과 접은 창의 예: 보통, 주간이 모자람, 주간이 많이 남음](docs/screenshot.png)
+![Unfolded and folded windows](docs/screenshot.png)
 
-## 필요한 것
-- 윈도우 10 또는 11 (11에서만 시험했다)
-- 파이썬 3 (3.12에서 시험했다). 따로 설치할 패키지는 없다.
-- 윈도우용 Codex 데스크톱 앱. 설치하고 로그인해 두어야 한다. 그 계정의 한도가 보인다.
-- Pretendard 글꼴이 있으면 그것을 쓰고, 없으면 맑은 고딕을 쓴다.
+## Requirements
 
-## 처음 한 번: 바로 가기 만들기
-이 폴더에서 PowerShell을 열고 실행한다. 폴더를 옮기거나 파이썬을 바꾼 뒤에도 다시 하면 된다.
+- Windows 10 or 11 (tested on 11)
+- Python 3 (tested on 3.12), no extra packages
+- Codex desktop app for Windows, signed in
+
+## Run
 
 ```powershell
-$s = (New-Object -ComObject WScript.Shell).CreateShortcut("$PWD\Open Limit Monitor.lnk")
-$s.TargetPath = python -c "import sys, os; print(os.path.join(sys.base_prefix, 'pythonw.exe'))"
-$s.Arguments = "`"$PWD\limit-monitor.pyw`""
-$s.WorkingDirectory = "$PWD"
-$s.Save()
+git clone https://github.com/cyansky99/gpt-limit-monitor
+cd gpt-limit-monitor
+pythonw limit-monitor.pyw
 ```
 
-## 쓰는 법
-- **열기:** `Open Limit Monitor`(바로 가기)를 더블클릭한다. 이미 떠 있으면 그 창이 앞으로 나온다.
-- **옮기기:** 끌어서 옮긴다. 가까운 화면 모서리를 기준으로 자리를 기억해서, 해상도나 배율이 바뀌어도 같은 구석에 있다.
-- **접기와 펼치기:** 창을 클릭한다. 0.15초 동안 막대가 이어져 움직인다. 윈도우의 애니메이션 효과를 꺼 두어도 움직인다. 끄려면 `limit-monitor.pyw`의 `ANIM_MS`를 0으로 바꾼다.
-- **설정과 끝내기:** 창을 오른쪽 클릭한다. 새로 읽는 간격, 창 색, 항상 위에 두기를 바꿀 수 있다.
+## Use
+
+| Action | Result |
+|---|---|
+| Click | Fold or unfold |
+| Drag | Move |
+| Right-click | Refresh, refresh interval, colors, always on top, quit |
+
+## Read
+
+- Filled bar: amount left. Vertical line: time left until the reset.
+- Red: too little left for the remaining time.
+- Blue: a lot left and the reset is close.
+- `크레딧 사용 중`: the limit is used up, and further use spends credits.
+- Only the 5-hour bar is dimmed: the weekly limit is used up.
+- Everything is dimmed: no new value could be read. Right-click to see why.
+
+Values are read from the Codex app every 3 minutes. No model is called, so checking does not use the limits.
+
+---
+
+# 한국어
+
+GPT의 5시간 한도와 주간 한도가 얼마나 남았는지 보여 주는 윈도우용 플로팅 창. GPT Edu 기준으로 만들었다.
+
+## 필요한 것
+
+- 윈도우 10 또는 11 (11에서 시험)
+- 파이썬 3 (3.12에서 시험), 추가 패키지 없음
+- 윈도우용 Codex 데스크톱 앱, 로그인된 상태
+
+## 실행
+
+```powershell
+git clone https://github.com/cyansky99/gpt-limit-monitor
+cd gpt-limit-monitor
+pythonw limit-monitor.pyw
+```
+
+## 조작
+
+| 동작 | 결과 |
+|---|---|
+| 클릭 | 접기, 펼치기 |
+| 끌기 | 옮기기 |
+| 오른쪽 클릭 | 새로 읽기, 읽는 간격, 창 색, 항상 위에 두기, 끝내기 |
 
 ## 읽는 법
-- 막대의 찬 길이는 남은 양, 세로선은 초기화까지 남은 시간이다.
-- **회색:** 신경 쓸 것 없음.
-- **빨강:** 양이 모자람. 남은 양이 남은 시간의 60%가 안 되고 차이가 15%p 이상일 때, 또는 10% 이하이면서 남은 시간보다 적을 때.
-- **파랑:** 많이 남았는데 곧 초기화됨. 남은 시간이 30% 이하이고 양이 시간보다 25%p 이상 많을 때. 주간이 모자라는 중이면 5시간의 파랑은 켜지 않는다.
-- **크레딧 사용 중:** 그 한도를 다 써서, 지금부터 쓰면 월간 크레딧이 나간다.
-- **5시간의 막대와 숫자만 흐린 색:** 주간을 다 써서, 5시간이 남아 있어도 쓸 수 없다. 이때 크레딧으로 써도 5시간의 시계는 돌기 시작하지만 양은 줄지 않는다(써 보고 확인한 것이고 공식 규칙은 아니다).
-- **둘 다 흐린 색과 "○○:○○에 읽은 값":** 새 값을 읽지 못하고 있다. 접은 창에서는 숫자 대신 "–"로 나온다. 이유는 오른쪽 클릭 메뉴에 나온다.
-- **읽는 중, 읽지 못함, 정보 없음:** 아직 읽은 값이 없거나, 응답에 그 한도가 들어 있지 않다.
 
-## 동작
-- 윈도우 Codex 앱에 들어 있는 `codex.exe`에 물어서 값을 읽는다. 모델을 부르지 않으므로 한도를 쓰지 않는다. Codex 앱이 설치되고 로그인돼 있어야 한다.
-- 기본은 3분마다 읽고, 한도가 초기화되면 그 직후에도 읽는다. 읽을 때가 되고 90초가 지나도 새 값이 없으면 흐리게 바뀐다.
-- 읽기에 실패하면 1분 뒤 다시 읽고, 실패가 이어지면 최대 5분까지 간격을 늘린다.
-- 모니터 배율(4K의 150~300% 등)에 맞춰 크기와 글자를 새로 그린다.
-- 마우스는 이 창 위에서 누르고 끄는 것만 받는다. 커서를 움직이지 않는다.
-- 월간 크레딧의 남은 양은 읽을 방법이 없어 보여 주지 않는다.
+- 막대의 찬 길이: 남은 양. 세로선: 초기화까지 남은 시간.
+- 빨강: 남은 시간에 비해 양이 모자람.
+- 파랑: 많이 남았는데 곧 초기화됨.
+- `크레딧 사용 중`: 한도를 다 써서, 더 쓰면 크레딧이 나감.
+- 5시간 막대만 흐림: 주간 한도를 다 씀.
+- 전체가 흐림: 새 값을 읽지 못함. 이유는 오른쪽 클릭 메뉴에 나옴.
 
-## 파일
-폴더와 파일 이름은 영어로 쓴다. 창에 보이는 글은 한국어다.
-
-| 파일 | 내용 |
-|---|---|
-| `limit-monitor.pyw` | 프로그램 전체. 치수는 `G`, 색은 `COLOR`, 신호 조건은 그 아래 상수에 있다 |
-| `settings.json` | 창 자리와 설정. 창을 옮기거나 접거나 설정을 바꾸면 생기고, 지우면 처음 상태로 돌아간다. repo에는 올리지 않는다 |
-| `Open Limit Monitor.lnk` | 바로 가기. 이 PC의 경로가 들어 있어 repo에는 올리지 않는다 |
+값은 3분마다 Codex 앱에서 읽는다. 모델을 부르지 않으므로 한도를 쓰지 않는다.
