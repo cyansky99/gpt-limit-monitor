@@ -19,7 +19,7 @@ from time import perf_counter
 HERE = os.path.dirname(os.path.abspath(__file__))
 SETTINGS = os.path.join(HERE, "settings.json")
 TITLE = "GPT 한도 모니터"
-DEFAULTS = {"interval_min": 3, "theme": "auto", "topmost": True, "folded": False,
+DEFAULTS = {"interval_min": 3, "theme": "auto", "lang": "auto", "topmost": True, "folded": False,
             "pos": None}   # pos: [모니터 영역 넷, 가까운 모서리, 그 모서리에서 떨어진 거리 둘(배율 100% 기준)]
 INTERVALS = (1, 3, 5, 10, 30)
 RETRY_SEC = 60        # 읽기에 실패했을 때 다시 읽기까지. 실패가 이어지면 두 배씩 늘려
@@ -46,7 +46,39 @@ COLOR = {
 # ── 신호 규칙 ──  t = 남은 시간 %, u = 남은 양 %
 SHORT_RATIO, SHORT_GAP, SHORT_LOW = .6, 15, 10
 WASTE_TIME, WASTE_GAP = 30, 25
-LIMITS = (("5시간", 300, "5시간"), ("주간", 10080, "7일"))   # 이름, 길이(분), 시작 전 문구
+LIMITS = (("5h", 300), ("week", 10080))              # 이름(문구 표에서 찾는다), 길이(분)
+
+# ── 문구 ──  줄마다 LANGS의 순서대로. 언어를 더하려면 LANGS와 줄마다 하나씩 더한다
+LANGS = (("ko", "한국어"), ("en", "English"))            # 메뉴에는 그 언어로 쓴 이름이 나온다
+TEXT = {
+    # 창. 접은 창에서 이름은 이름 칸(36px)에, 크레딧 표시는 숫자 칸(44px)에 들어가야 한다. {} 자리의 글은 굵게 나온다
+    "5h": ("5시간", "5h"), "week": ("주간", "7d"),
+    "d": ("{}일", "{}d"), "h": ("{}시간", "{}h"), "m": ("{}분", "{}m"),
+    "date": ("%m-%d %H:%M", "%b %#d, %H:%M"),
+    "reset": ("{} 뒤 초기화", "Resets in {}"),
+    "idle": ("쓰기 시작하면 {}", "Resets {} after first use"),
+    "old": ("{}에 읽은 값", "As of {}"),
+    "reading": ("읽는 중", "Loading…"), "failed": ("읽지 못함", "Couldn't load"), "none": ("정보 없음", "No data"),
+    "credit": ("크레딧", "Credit"), "credit_more": (" 사용 중", "s in use"),   # 접은 창의 글, 펼친 창에서 거기에 이어지는 글
+    # 메뉴
+    "read_at": ("{}에 읽음", "Updated {}"), "never": ("아직 읽지 못함", "No data yet"),
+    "error": ("읽기 실패: {}", "Couldn't load: {}"),
+    "refresh": ("지금 새로 읽기", "Refresh now"), "unfold": ("펼치기", "Expand"), "fold": ("접기", "Collapse"),
+    "every": ("새로 읽는 간격", "Refresh every"), "min": ("{}분", "{} min"),
+    "theme": ("창 색", "Theme"), "auto": ("윈도우 설정 따름", "Use Windows setting"), "lt": ("밝게", "Light"), "dk": ("어둡게", "Dark"),
+    "lang": ("언어 (Language)", "Language"),
+    "topmost": ("항상 위에 두기", "Always on top"), "quit": ("끝내기", "Quit"),
+    # 실패 이유
+    "err_app": ("Codex 앱을 찾지 못함", "Codex app not found"),
+    "err_codex": ("Codex가 답하지 않음", "No response from Codex"),
+    "err_empty": ("한도 정보가 비어 있음", "No limit data"),
+    "err_windows": ("윈도우가 답하지 않음", "No response from Windows"),
+    "err_hang": ("읽기가 끝나지 않음", "Timed out"),
+}
+
+
+def tr(lang, key):
+    return TEXT[key][[k for k, _ in LANGS].index(lang)]
 
 
 def is_short(t, u):
@@ -73,18 +105,16 @@ def states(a, b, c, d):
     return x, y
 
 
-def duration(sec):
+def duration(sec, lang="ko"):
+    """큰 단위 둘까지: 4일 17시간, 2시간 45분, 45분"""
     m = max(1, int(sec / 60 + .5))
     d, h, q = m // 1440, m % 1440 // 60, m % 60
-    if d:
-        return f"{d}일" + (f" {h}시간" if h else "")
-    if h:
-        return f"{h}시간" + (f" {q}분" if q else "")
-    return f"{q}분"
+    parts = ((d, "d"), (h, "h")) if d else ((h, "h"), (q, "m"))
+    return " ".join(tr(lang, k).format(n) for n, k in parts if n)
 
 
-def clock(ts):
-    fmt = "%H:%M" if time.localtime(ts)[:3] == time.localtime()[:3] else "%m-%d %H:%M"
+def clock(ts, lang="ko"):
+    fmt = "%H:%M" if time.localtime(ts)[:3] == time.localtime()[:3] else tr(lang, "date")
     return time.strftime(fmt, time.localtime(ts))
 
 
@@ -111,7 +141,7 @@ def find_codex():
                          timeout=30, **hidden()).stdout
     path = os.path.join(out.decode("utf-8", "replace").strip(), "app", "resources", "codex.exe")
     if not os.path.isfile(path):
-        raise ReadError("Codex 앱을 찾지 못함")
+        raise ReadError("err_app")
     return path
 
 
@@ -148,7 +178,7 @@ def ask(exe, timeout=25):
                 if "error" in m:
                     raise ReadError(str((m["error"] or {}).get("message"))[:80])
                 return m.get("result") or {}
-        raise ReadError("Codex가 답하지 않음")
+        raise ReadError("err_codex")
 
     try:
         send({"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "usage-monitor", "version": "1.0"}}})
@@ -181,23 +211,25 @@ def parse_limits(result, now):
         # 하나도 안 썼고 초기화 시각이 "지금부터 꼭 한 창 뒤"면 아직 시계가 돌지 않는 것이다
         out[mins] = (left, reset, left >= 100 and reset - now >= mins * 60 - 90)
     if not out:
-        raise ReadError("한도 정보가 비어 있음")
+        raise ReadError("err_empty")
     return out
 
 
 # ── 화면에 보일 내용 ──
 def item(name, st, num, t, u, cap):
-    """cap: (굵은 글, 보통 글) 순서대로 이어 붙일 조각들. num이 None이면 숫자 대신 크레딧 표시."""
+    """cap: (글, 굵은가) 순서대로 이어 붙일 조각들. num이 None이면 숫자 대신 크레딧 표시."""
     return dict(name=name, st=st, num=num, t=t, u=u, cap=cap)
 
 
-def make_view(data, read_at, now, stale, failed=False):
+def make_view(data, read_at, now, stale, failed=False, lang="ko"):
     """읽은 값을 지금 시각 기준으로 풀어 두 줄의 내용으로 만든다."""
+    def cap(key, bold=""):
+        a, _, b = tr(lang, key).partition("{}")
+        return [(s, k) for s, k in ((a, False), (bold, True), (b, False)) if s]
     if data is None:
-        text = "읽지 못함" if failed else "읽는 중"
-        return [item(n, "stale", "–", None, 0, [(text, False)]) for n, _, _ in LIMITS]
+        return [item(tr(lang, n), "stale", "–", None, 0, cap("failed" if failed else "reading")) for n, _ in LIMITS]
     vals = []
-    for _, mins, _ in LIMITS:
+    for _, mins in LIMITS:
         if mins not in data:
             vals.append(None)
             continue
@@ -207,19 +239,19 @@ def make_view(data, read_at, now, stale, failed=False):
     known = [v if v else (None, 100, 0) for v in vals]
     st = states(known[0][0], known[0][1], known[1][0], known[1][1])
     out = []
-    for (name, _, whole), v, s in zip(LIMITS, vals, st):
+    for (name, mins), v, s in zip(LIMITS, vals, st):
+        name = tr(lang, name)
         if v is None:
-            out.append(item(name, "stale", "–", None, 0, [("정보 없음", False)]))
+            out.append(item(name, "stale", "–", None, 0, cap("none")))
             continue
         t, u, rest = v
         num = str(0 if u <= 0 else max(1, int(u + .5)))
         if stale:
-            out.append(item(name, "stale", num, t, u, [(clock(read_at), True), ("에 읽은 값", False)]))
+            out.append(item(name, "stale", num, t, u, cap("old", clock(read_at, lang))))
         elif t is None:
-            out.append(item(name, s, num, t, u, [("쓰기 시작하면 ", False), (whole, True)]))
+            out.append(item(name, s, num, t, u, cap("idle", duration(mins * 60, lang))))
         else:
-            out.append(item(name, s, None if s == "zero" else num, t, u,
-                            [(duration(rest), True), (" 뒤 초기화", False)]))
+            out.append(item(name, s, None if s == "zero" else num, t, u, cap("reset", duration(rest, lang))))
     return out
 
 
@@ -276,6 +308,11 @@ def windows_is_dark():
             return winreg.QueryValueEx(k, "AppsUseLightTheme")[0] == 0
     except OSError:
         return False
+
+
+def windows_lang():
+    """윈도우의 표시 언어가 한국어면 한국어, 아니면 영어"""
+    return "ko" if kernel32.GetUserDefaultUILanguage() & 0x3ff == 0x12 else "en"
 
 
 def native_menu(items, x, y, dark):
@@ -361,6 +398,7 @@ def load_settings(path):
     if not isinstance(raw, dict):
         return s
     ok = {"interval_min": lambda v: type(v) is int and 1 <= v <= 240, "theme": lambda v: v in ("auto", "lt", "dk"),
+          "lang": lambda v: v in ["auto"] + [k for k, _ in LANGS],
           "topmost": lambda v: type(v) is bool, "folded": lambda v: type(v) is bool,
           "pos": lambda v: isinstance(v, list) and len(v) == 7 and v[4] in ("nw", "ne", "sw", "se")
           and all(type(n) in (int, float) and abs(n) < 1e6 for n in v[:4] + v[5:])}
@@ -423,19 +461,29 @@ class App:
         t = self.set["theme"]
         return t if t != "auto" else "dk" if windows_is_dark() else "lt"
 
+    def lang(self):
+        v = self.set["lang"]
+        return v if v != "auto" else windows_lang()
+
+    def t(self, key):
+        return tr(self.lang(), key)
+
     def rescale(self):
-        """모니터 배율에 맞춰 치수와 글꼴을 다시 만든다. 바뀐 것이 없으면 False."""
-        s = self.fixed_scale or (user32.GetDpiForWindow(self.hwnd) or 96) / 96
-        if s == getattr(self, "s", None):
+        """모니터 배율과 언어에 맞춰 치수와 글꼴을 다시 만든다. 바뀐 것이 없으면 False."""
+        s, lang = made = self.fixed_scale or (user32.GetDpiForWindow(self.hwnd) or 96) / 96, self.lang()
+        if made == getattr(self, "made", None):
             return False
-        self.s = s
+        self.s, self.made = s, made
         self.m = {k: max(1, round(v * s)) for k, v in G.items()}
         fam = set(tkfont.families(self.root))
         if {"Pretendard", "Pretendard Medium", "Pretendard SemiBold"} <= fam:
             # 배율이 낮으면 글자의 획이 1픽셀로 가늘어져서 보조 글자도 굵은 것을 쓴다
             kinds = {400: ("Pretendard SemiBold" if s < 1.5 else "Pretendard Medium", "normal"), 600: ("Pretendard SemiBold", "normal"), 700: ("Pretendard", "bold")}
+        elif lang == "ko":
+            f = "맑은 고딕" if "맑은 고딕" in fam else "Malgun Gothic"   # 영어 윈도우에서는 영어 이름으로 나온다
+            kinds = {400: (f, "normal"), 600: (f, "bold"), 700: (f, "bold")}
         else:
-            kinds = {400: ("맑은 고딕", "normal"), 600: ("맑은 고딕", "bold"), 700: ("맑은 고딕", "bold")}
+            kinds = {400: ("Segoe UI Semibold" if s < 1.5 else "Segoe UI", "normal"), 600: ("Segoe UI Semibold", "normal"), 700: ("Segoe UI", "bold")}
         self.kinds, self.fonts = kinds, {}
         return True
 
@@ -596,18 +644,19 @@ class App:
     def menu(self, e):
         if self.menu_open:
             return
-        self.menu_open, do, s = True, lambda f, *a: (f, a), self.set
+        self.menu_open, do, s, t = True, lambda f, *a: (f, a), self.set, self.t
         pick = lambda key, v, label: (label, do(self.apply, key, v), s[key] == v)
-        items = [(f"{clock(self.read_at)}에 읽음" if self.read_at else "아직 읽지 못함", None, False)]
+        items = [(t("read_at").format(clock(self.read_at, self.lang())) if self.read_at else t("never"), None, False)]
         if self.error:
-            items.append((f"읽기 실패: {self.error}", None, False))
-        items += [("지금 새로 읽기", do(self.start_read), False),
-                  ("펼치기" if s["folded"] else "접기", do(self.toggle), False), None,
-                  ("새로 읽는 간격", [pick("interval_min", n, f"{n}분") for n in INTERVALS], False),
-                  ("창 색", [pick("theme", v, n) for v, n in
-                           (("auto", "윈도우 설정 따름"), ("lt", "밝게"), ("dk", "어둡게"))], False),
-                  ("항상 위에 두기", do(self.apply, "topmost", not s["topmost"]), s["topmost"]), None,
-                  ("끝내기", do(self.root.destroy), False)]
+            why = t(self.error) if self.error.startswith("err_") else self.error   # Codex가 보낸 글은 그대로 보인다
+            items.append((t("error").format(why), None, False))
+        items += [(t("refresh"), do(self.start_read), False),
+                  (t("unfold" if s["folded"] else "fold"), do(self.toggle), False), None,
+                  (t("every"), [pick("interval_min", n, t("min").format(n)) for n in INTERVALS], False),
+                  (t("theme"), [pick("theme", v, t(v)) for v in ("auto", "lt", "dk")], False),
+                  (t("lang"), [pick("lang", "auto", t("auto"))] + [pick("lang", v, n) for v, n in LANGS], False),
+                  (t("topmost"), do(self.apply, "topmost", not s["topmost"]), s["topmost"]), None,
+                  (t("quit"), do(self.root.destroy), False)]
 
         def work(x=e.x_root, y=e.y_root, dark=self.theme() == "dk"):
             got = None
@@ -634,6 +683,7 @@ class App:
         if self.read_at:
             self.next_read = min(self.next_read, self.read_at + self.set["interval_min"] * 60)
         self.save()
+        self.rescale()                               # 언어가 바뀌면 글꼴도 바뀔 수 있다
         self.draw()
 
     # ── 읽기 ──
@@ -646,7 +696,7 @@ class App:
             try:
                 self.q.put((job, self.reader(), None))
             except subprocess.TimeoutExpired:
-                self.q.put((job, None, "윈도우가 답하지 않음"))
+                self.q.put((job, None, "err_windows"))
             except Exception as e:                   # 무엇이 잘못되든 창은 살아 있고 실패로 보인다
                 self.q.put((job, None, (str(e) or type(e).__name__)[:60]))
         self.root.after(100, self.collect)
@@ -659,7 +709,7 @@ class App:
             if time.monotonic() - self.began < HANG_SEC:
                 self.root.after(100, self.collect)
                 return
-            job, data, err = self.job, None, "읽기가 끝나지 않음"
+            job, data, err = self.job, None, "err_hang"
         if job != self.job:                          # 포기한 읽기가 뒤늦게 보낸 답
             self.root.after(100, self.collect)
             return
@@ -697,7 +747,7 @@ class App:
     # ── 그리기 ──
     def draw(self, view=None):
         now = time.time()
-        view = view or make_view(self.data, self.read_at, now, self.stale(now), bool(self.error))
+        view = view or make_view(self.data, self.read_at, now, self.stale(now), bool(self.error), self.lang())
         th, folded, v = self.theme(), self.set["folded"], self.value()
         key = (repr(view), th, folded, self.s, v)
         if key == self.shown:
@@ -772,7 +822,8 @@ class App:
         top = lambda size, weight: y + m["base"] - self.font(size, weight).metrics("ascent")
         self.text(x, top("fs_name", 600), d["name"], "fs_name", 600, tx)
         if d["num"] is None:
-            self.badge(x + w, y + (m["head"] - m["badge"]) // 2, m["badge"], "크레딧 사용 중", "fs_badge", m["badge_pad"], m["bar_r"])
+            self.badge(x + w, y + (m["head"] - m["badge"]) // 2, m["badge"], self.t("credit") + self.t("credit_more"),
+                       "fs_badge", m["badge_pad"], m["bar_r"])
         elif d["num"] == "–":
             self.text(x + w, top("fs_num", 700), "–", "fs_num", 700, num, "ne")
         else:
@@ -813,14 +864,14 @@ class App:
         self.bar(d, x, by, w, bh, r, Y(m["f_tick_over"], m["tick_over"]), fill, tx)
         right = X(m["f_w"] - m["f_pad_x"], m["w"] - m["pad_x"])
         if d["num"] is None:
-            n, pad = S("fs_f_badge", "fs_badge"), X(m["f_badge_pad"], m["badge_pad"])
+            n, pad, a, b = S("fs_f_badge", "fs_badge"), X(m["f_badge_pad"], m["badge_pad"]), self.t("credit"), self.t("credit_more")
             f, bt, bh2 = self.font(n, 600), y + Y(0, (m["head"] - m["badge"]) // 2), Y(m["f_row"], m["badge"])
-            bw = X(self.font("fs_f_badge", 600).measure("크레딧") + 2 * m["f_badge_pad"],
-                   self.font("fs_badge", 600).measure("크레딧 사용 중") + 2 * m["badge_pad"])
+            bw = X(self.font("fs_f_badge", 600).measure(a) + 2 * m["f_badge_pad"],
+                   self.font("fs_badge", 600).measure(a + b) + 2 * m["badge_pad"])
             self.picture(right - bw, bt, bw, bh2, r, c["crs"], c["win"])
             q = right - bw + pad
-            self.text(q, self.mid(bt, bh2, n, 600), "크레딧", n, 600, c["crst"])
-            self.text(q + f.measure("크레딧"), self.mid(bt, bh2, n, 600), " 사용 중", n, 600, mix(c["crst"], c["crs"], vx))
+            self.text(q, self.mid(bt, bh2, n, 600), a, n, 600, c["crst"])
+            self.text(q + f.measure(a), self.mid(bt, bh2, n, 600), b, n, 600, mix(c["crst"], c["crs"], vx))
             self.cv.create_rectangle(right, bt, m["w"], bt + bh2, fill=c["win"], width=0)   # 아직 좁은 칸 밖으로 나온 글자를 가린다
         else:
             n, t = S("fs_f_num", "fs_num"), lambda size, k: top("fs_f_num", size, 700) + asc(size, 700) - asc(size, k)
@@ -843,7 +894,7 @@ class App:
         self.bar(d, x, y + (m["f_row"] - m["f_bar_h"]) // 2, m["f_bar"], m["f_bar_h"], m["f_bar_r"], m["f_tick_over"], fill, tx)
         right = m["f_w"] - m["f_pad_x"]
         if d["num"] is None:
-            self.badge(right, y, m["f_row"], "크레딧", "fs_f_badge", m["f_badge_pad"], m["f_bar_r"])
+            self.badge(right, y, m["f_row"], self.t("credit"), "fs_f_badge", m["f_badge_pad"], m["f_bar_r"])
         else:
             s = "–" if d["st"] == "stale" else d["num"] + "%"   # 접은 창에는 읽은 시각을 적을 자리가 없어 옛 숫자를 감춘다
             self.text(right, self.mid(y, m["f_row"], "fs_f_num", 700), s, "fs_f_num", 700, num, "ne")

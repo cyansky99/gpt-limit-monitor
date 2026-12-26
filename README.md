@@ -1,8 +1,8 @@
 # GPT Limit Monitor
 
-A small floating window for Windows that shows what is left of the GPT 5-hour and weekly limits. Made for GPT Edu. The interface is in Korean.
+A small floating window for Windows that shows what is left of the GPT 5-hour and weekly limits. Made for GPT Edu. In English or Korean, following the Windows display language.
 
-![Unfolded and folded windows](docs/screenshot.png)
+![Expanded and collapsed windows](docs/screenshot.png)
 
 ## Requirements
 
@@ -22,17 +22,17 @@ pythonw limit-monitor.pyw
 
 | Action | Result |
 |---|---|
-| Click | Fold or unfold |
+| Click | Expand or collapse |
 | Drag | Move |
-| Right-click | Refresh, refresh interval, colors, always on top, quit |
+| Right-click | Refresh, refresh interval, theme, language, always on top, quit |
 
 ## Read
 
 - Filled bar: amount left. Vertical line: time left until the reset.
 - Red: too little left for the remaining time.
 - Blue: a lot left and the reset is close.
-- `크레딧 사용 중`: the limit is used up, and further use spends credits.
-- Only the 5-hour bar is dimmed: the weekly limit is used up.
+- `Credits in use`: the limit is used up, and further use spends credits.
+- Only the `5h` bar is dimmed: the weekly limit (`7d`) is used up.
 - Everything is dimmed: no new value could be read. Right-click to see why.
 
 Values are read from the Codex app every 3 minutes. No model is called, so checking does not use the limits.
@@ -41,7 +41,9 @@ Values are read from the Codex app every 3 minutes. No model is called, so check
 
 # 한국어
 
-GPT의 5시간 한도와 주간 한도가 얼마나 남았는지 보여 주는 윈도우용 플로팅 창. GPT Edu 기준으로 만들었다.
+GPT의 5시간 한도와 주간 한도가 얼마나 남았는지 보여 주는 윈도우용 플로팅 창. GPT Edu 기준으로 만들었다. 윈도우 표시 언어에 따라 한국어나 영어로 나온다.
+
+![펼친 창과 접은 창](docs/screenshot-ko.png)
 
 ## 필요한 것
 
@@ -63,7 +65,7 @@ pythonw limit-monitor.pyw
 |---|---|
 | 클릭 | 접기, 펼치기 |
 | 끌기 | 옮기기 |
-| 오른쪽 클릭 | 새로 읽기, 읽는 간격, 창 색, 항상 위에 두기, 끝내기 |
+| 오른쪽 클릭 | 새로 읽기, 읽는 간격, 창 색, 언어, 항상 위에 두기, 끝내기 |
 
 ## 읽는 법
 
