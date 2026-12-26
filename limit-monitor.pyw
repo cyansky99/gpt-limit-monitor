@@ -12,14 +12,19 @@ import threading
 import time
 import tkinter as tk
 import tkinter.font as tkfont
+import webbrowser
+from tkinter import simpledialog, messagebox
 from ctypes import wintypes
 from functools import lru_cache
 from time import perf_counter
+
+import reset_planner as planner
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SETTINGS = os.path.join(HERE, "settings.json")
 TITLE = "GPT 한도 모니터"
 DEFAULTS = {"interval_min": 3, "theme": "auto", "lang": "auto", "topmost": True, "folded": False,
+            "weekly_only": None, "follow": False, "margin": 6, "notice": None, "ignored": "",
             "pos": None}   # pos: [모니터 영역 넷, 가까운 모서리, 그 모서리에서 떨어진 거리 둘(배율 100% 기준)]
 INTERVALS = (1, 3, 5, 10, 30)
 RETRY_SEC = 60        # 읽기에 실패했을 때 다시 읽기까지. 실패가 이어지면 두 배씩 늘려
@@ -68,6 +73,21 @@ TEXT = {
     "theme": ("창 색", "Theme"), "auto": ("윈도우 설정 따름", "Use Windows setting"), "lt": ("밝게", "Light"), "dk": ("어둡게", "Dark"),
     "lang": ("언어 (Language)", "Language"),
     "topmost": ("항상 위에 두기", "Always on top"), "quit": ("끝내기", "Quit"),
+    "weekly_only": ("주간만 표시", "Weekly only"),
+    "tibo": ("티보 리셋 예고", "Tibo reset forecast"),
+    "follow": ("X 공개 기록 확인 (비공식 · GitHub)", "Check public X archive (unofficial · GitHub)"),
+    "unavailable": ("공개 기록 확인 실패", "Archive unavailable"),
+    "checked": ("마지막 확인 {}", "Last checked {}"),
+    "source": ("X에서 원문 보기", "Open post on X"),
+    "profile": ("X에서 티보 보기", "Open Tibo on X"),
+    "manual": ("예고 시각 직접 입력…", "Enter forecast time…"),
+    "prompt": ("예고 시각 (현지 시간)  YYYY-MM-DD HH:MM", "Forecast (local time)  YYYY-MM-DD HH:MM"),
+    "invalid": ("앞으로 7일 이내의 시각을 입력하세요.", "Enter a time in the next 7 days."),
+    "clear": ("이번 예고 숨기기", "Dismiss this forecast"),
+    "margin": ("소진 목표 여유 시간", "Planning buffer"),
+    "forecast": ("예고 시각 {} · 미확정", "Forecast {} · unconfirmed"),
+    "goal": ("티보 목표", "Tibo goal"), "past": ("목표 지남", "Past goal"),
+    "custom": ("직접 설정", "Manual"),
     # 실패 이유
     "err_app": ("Codex 앱을 찾지 못함", "Codex app not found"),
     "err_codex": ("Codex가 답하지 않음", "No response from Codex"),
@@ -399,6 +419,9 @@ def load_settings(path):
     if not isinstance(raw, dict):
         return s
     ok = {"interval_min": lambda v: type(v) is int and 1 <= v <= 240, "theme": lambda v: v in ("auto", "lt", "dk"),
+          "weekly_only": lambda v: type(v) is bool, "follow": lambda v: type(v) is bool,
+          "margin": lambda v: type(v) is int and v in planner.MARGINS, "notice": planner.valid_notice,
+          "ignored": lambda v: isinstance(v, str) and len(v) == 19 and v.isascii() and v.isdigit(),
           "lang": lambda v: v in ["auto"] + [k for k, _ in LANGS],
           "topmost": lambda v: type(v) is bool, "folded": lambda v: type(v) is bool,
           "pos": lambda v: isinstance(v, list) and len(v) == 7 and v[4] in ("nw", "ne", "sw", "se")
@@ -413,6 +436,8 @@ class App:
         self.set = load_settings(settings_path)
         self.data = self.read_at = self.error = None
         self.reading, self.next_read, self.q = False, 0, queue.Queue()
+        self.checking, self.checked, self.next_check = False, None, 0
+        self.archive_error, self.notices = False, queue.Queue()
         self.job = self.fails = 0
         self.clock_back = False
         self.shown = self.drag = self.go = None      # go: 접고 펴는 움직임 [처음 정도, 끝 정도, 시작한 때, 걸리는 시간]
@@ -486,6 +511,7 @@ class App:
             return False
         self.s, self.made = s, made
         self.m = {k: max(1, round(v * s)) for k, v in G.items()}
+        self.layout(time.time())
         fam = set(tkfont.families(self.root))
         if {"Pretendard", "Pretendard Medium", "Pretendard SemiBold"} <= fam:
             # 배율이 낮으면 글자의 획이 1픽셀로 가늘어져서 보조 글자도 굵은 것을 쓴다
@@ -504,6 +530,16 @@ class App:
             fam, w = self.kinds[weight]
             self.fonts[k] = tkfont.Font(self.root, family=fam, weight=w, size=-self.m.get(size, size))
         return self.fonts[k]
+
+    def layout(self, now):
+        week = (self.data or {}).get(10080)
+        self.weekly = self.set["weekly_only"]
+        if self.weekly is None:
+            self.weekly = bool(week and 300 not in self.data)
+        self.goal = planner.target(self.set["notice"], self.set["margin"], now, week)
+        extra = 22 if self.goal is not None else 0
+        self.m["h"] = round(((90 if self.weekly else G["h"]) + extra) * self.s)
+        self.m["f_h"] = round(((36 if self.weekly else G["f_h"]) + extra) * self.s)
 
     def size(self):
         return (self.m["f_w"], self.m["f_h"]) if self.set["folded"] else (self.m["w"], self.m["h"])
@@ -704,8 +740,27 @@ class App:
         if self.error:
             why = t(self.error) if self.error.startswith("err_") else self.error   # Codex가 보낸 글은 그대로 보인다
             items.append((t("error").format(why), None, False))
-        items += [(t("refresh"), do(self.start_read), False),
+        notice = s["notice"]
+        sub = [(t("follow"), do(self.apply, "follow", not s["follow"]), s["follow"])]
+        if s["follow"]:
+            if self.archive_error:
+                sub.append((t("unavailable"), None, False))
+            elif self.checked:
+                sub.append((t("checked").format(clock(self.checked, self.lang())), None, False))
+        if notice:
+            sub.append((t("forecast").format(clock(notice[1], self.lang())), None, False))
+        if notice and notice[0]:
+            sub.append((t("source"), do(webbrowser.open, planner.PROFILE + "/status/" + notice[0]), False))
+        else:
+            sub.append((t("profile"), do(webbrowser.open, planner.PROFILE), False))
+        sub += [None, (t("margin"), [pick("margin", n, t("h").format(n)) for n in planner.MARGINS], False),
+                (t("manual"), do(self.enter_notice), False)]
+        if notice:
+            sub.append((t("clear"), do(self.dismiss_notice), False))
+        items += [(t("refresh"), do(self.refresh), False),
                   (t("unfold" if s["folded"] else "fold"), do(self.toggle), False), None,
+                  (t("weekly_only"), do(self.apply, "weekly_only", not self.weekly), self.weekly),
+                  (t("tibo"), sub, False),
                   (t("every"), [pick("interval_min", n, t("min").format(n)) for n in INTERVALS], False),
                   (t("theme"), [pick("theme", v, t(v)) for v in ("auto", "lt", "dk")], False),
                   (t("lang"), [pick("lang", "auto", t("auto"))] + [pick("lang", v, n) for v, n in LANGS], False),
@@ -733,12 +788,73 @@ class App:
 
     def apply(self, key, value):
         self.set[key] = value
+        if key == "follow":
+            self.next_check = 0
+            if not value and self.set["notice"] and self.set["notice"][0]:
+                self.set["notice"] = None
+            self.check_archive()
         self.root.attributes("-topmost", self.set["topmost"])
         if self.read_at:
             self.next_read = min(self.next_read, self.read_at + self.set["interval_min"] * 60)
         self.save()
         self.rescale()                               # 언어가 바뀌면 글꼴도 바뀔 수 있다
         self.draw()
+
+    # ── 티보 예고: 한도 읽기와 독립적으로 동작한다 ──
+    def enter_notice(self):
+        fmt = "%Y-%m-%d %H:%M"
+        notice = self.set["notice"]
+        initial = time.strftime(fmt, time.localtime(notice[1])) if notice else ""
+        value = simpledialog.askstring(self.t("tibo"), self.t("prompt"), initialvalue=initial, parent=self.root)
+        if value is None:
+            return
+        try:
+            stamp = int(time.mktime(time.strptime(value.strip(), fmt)))
+            if not time.time() < stamp <= time.time() + 7 * 86400:
+                raise ValueError
+        except (ValueError, OverflowError, OSError):
+            messagebox.showerror(self.t("tibo"), self.t("invalid"), parent=self.root)
+            return
+        if notice and notice[0]:
+            self.set["ignored"] = notice[0]
+        self.apply("notice", ["", stamp])
+
+    def dismiss_notice(self):
+        notice = self.set["notice"]
+        if notice and notice[0]:
+            self.set["ignored"] = notice[0]
+        self.apply("notice", None)
+
+    def refresh(self):
+        self.start_read()
+        self.check_archive()
+
+    def check_archive(self):
+        if not self.set["follow"] or self.checking:
+            return
+        self.checking = True
+        self.next_check = time.time() + planner.POLL_SEC
+
+        def work():
+            try:
+                self.notices.put((planner.fetch_notice(time.time()), False))
+            except Exception:
+                self.notices.put((None, True))
+        threading.Thread(target=work, daemon=True).start()
+        self.root.after(200, self.collect_notice)
+
+    def collect_notice(self):
+        try:
+            notice, self.archive_error = self.notices.get_nowait()
+        except queue.Empty:
+            self.root.after(200, self.collect_notice)
+            return
+        self.checking, self.checked = False, time.time()
+        current = self.set["notice"]
+        if (self.set["follow"] and notice and notice[1] > self.checked
+                and notice[0] > self.set["ignored"]
+                and (not current or (current[0] and notice[0] > current[0]))):
+            self.apply("notice", notice)
 
     # ── 읽기 ──
     def start_read(self):
@@ -769,6 +885,9 @@ class App:
             return
         now, self.reading, self.error = time.time(), False, err
         if err is None:
+            old, new = (self.data or {}).get(10080), data.get(10080)
+            if self.set["notice"] and old and new and new[0] > old[0]:
+                self.dismiss_notice()                 # 잔량이 이미 회복됐다
             self.data, self.read_at, self.fails, self.clock_back = data, now, 0, False
             # 그 전에 초기화되는 한도가 있으면 초기화 직후에, 이미 지난 초기화 시각이 왔으면 곧 다시 읽는다
             soon = [r + 3 if r + 3 > now else now + RETRY_SEC for _, r, idle in data.values() if not idle]
@@ -787,6 +906,11 @@ class App:
     def tick(self):
         self.root.after(5000, self.tick)             # 아래에서 무슨 일이 있어도 다음 차례는 온다
         now = time.time()
+        if self.set["notice"] and now >= self.set["notice"][1]:
+            self.dismiss_notice()
+            self.start_read()
+        if self.set["follow"] and (now >= self.next_check or self.next_check > now + planner.POLL_SEC):
+            self.check_archive()
         if self.read_at and now < self.read_at - 5 and not self.clock_back:
             self.clock_back, self.next_read = True, 0   # 시계가 뒤로 갔다. 새로 읽을 때까지 옛 값으로 본다
         self.next_read = min(self.next_read, now + max(RETRY_MAX, self.set["interval_min"] * 60))
@@ -801,9 +925,16 @@ class App:
     # ── 그리기 ──
     def draw(self, view=None):
         now = time.time()
+        size = self.size()
+        self.layout(now)
+        if self.size() != size and not self.drag and self.set["pos"]:
+            self.settle()
         view = view or make_view(self.data, self.read_at, now, self.stale(now), bool(self.error), self.lang())
+        if self.weekly:
+            view = view[-1:]
         th, folded, v = self.theme(), self.set["folded"], self.value()
-        key = (repr(view), th, folded, self.s, v)
+        goal = self.goal_text(now) if self.goal is not None else None
+        key = (repr(view), th, folded, self.s, v, goal)
         if key == self.shown:
             return
         if self.shown and self.shown[1] != th:
@@ -820,9 +951,27 @@ class App:
         self.root.configure(bg=self.c["win"])
         for i, d in enumerate(view):
             (self.row_mid if v is not None else self.row_folded if folded else self.row_full)(i, d)
+        m = self.m
         if v is not None:
-            m, (_, vx, vy) = self.m, self.v
-            self.frame(round(m["f_w"] + (m["w"] - m["f_w"]) * vx), round(m["f_h"] + (m["h"] - m["f_h"]) * vy))
+            _, vx, vy = self.v
+            w = round(m["f_w"] + (m["w"] - m["f_w"]) * vx)
+            h = round(m["f_h"] + (m["h"] - m["f_h"]) * vy)
+        if goal:
+            x = m["f_pad_x"] if folded else m["pad_x"]
+            top = self.mid(h - round(26 * self.s), m["f_row"], "fs_cap", 600)
+            self.text(x, top, goal[0], "fs_cap", 600, self.c["sub"])
+            self.text(w - x, top, goal[1], "fs_cap", 600, self.c[goal[2]], "ne")
+        if v is not None:
+            self.frame(w, h)
+
+    def goal_text(self, now):
+        label = self.t("goal" if self.set["notice"][0] else "custom")
+        label += time.strftime(" %m/%d %H:%M", time.localtime(self.goal))
+        seconds = self.goal - now
+        if seconds <= 0:
+            return label, self.t("past"), "redtx"
+        minutes = int(seconds // 60)
+        return label, "−%d:%02d" % divmod(minutes, 60), "redtx" if minutes < 60 else "bluetx"
 
     def text(self, x, top, s, size, weight, color, anchor="nw"):
         self.cv.create_text(x, top, text=s, font=self.font(size, weight), fill=color, anchor=anchor)
