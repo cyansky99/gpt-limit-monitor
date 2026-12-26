@@ -20,6 +20,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SETTINGS = os.path.join(HERE, "settings.json")
 TITLE = "GPT 한도 모니터"
 DEFAULTS = {"interval_min": 3, "theme": "auto", "lang": "auto", "topmost": True, "folded": False,
+            "week_only": False,   # 5시간 한도가 없는 계정(Pro 등)인가. 읽을 때마다 알아서 바뀌고, 다음에 켤 때 처음부터 한 줄로 뜨게 적어 둔다
             "pos": None}   # pos: [모니터 영역 넷, 가까운 모서리, 그 모서리에서 떨어진 거리 둘(배율 100% 기준)]
 INTERVALS = (1, 3, 5, 10, 30)
 RETRY_SEC = 60        # 읽기에 실패했을 때 다시 읽기까지. 실패가 이어지면 두 배씩 늘려
@@ -146,7 +147,7 @@ def find_codex():
 
 
 def read_limits():
-    """{300: (남은 양 %, 초기화 시각, 시작 전인가), 10080: (...)}"""
+    """{300: (남은 양 %, 초기화 시각, 시작 전인가), 10080: (...)}. 없는 한도는 빠지고, 읽지 못한 한도는 None"""
     global _exe
     if not _exe or not os.path.isfile(_exe):
         _exe = find_codex()
@@ -203,14 +204,19 @@ def ask(exe, timeout=25):
 def parse_limits(result, now):
     limits, out = result.get("rateLimits") or {}, {}
     for w in (limits.get("primary"), limits.get("secondary")):
+        if not w:                                    # 그 한도가 없는 계정
+            continue
+        mins = None
         try:
-            mins, left, reset = int(w["windowDurationMins"]), 100 - float(w["usedPercent"]), float(w["resetsAt"])
+            mins = int(w["windowDurationMins"])
+            left, reset = 100 - float(w["usedPercent"]), float(w["resetsAt"])
         except (TypeError, KeyError, ValueError):
+            out[mins] = None                         # 있기는 한데 읽지 못했다. 없는 것과 구별한다
             continue
         left = min(100., max(0., left))
         # 하나도 안 썼고 초기화 시각이 "지금부터 꼭 한 창 뒤"면 아직 시계가 돌지 않는 것이다
         out[mins] = (left, reset, left >= 100 and reset - now >= mins * 60 - 90)
-    if not out:
+    if not any(out.values()):
         raise ReadError("err_empty")
     return out
 
@@ -230,7 +236,7 @@ def make_view(data, read_at, now, stale, failed=False, lang="ko"):
         return [item(tr(lang, n), "stale", "–", None, 0, cap("failed" if failed else "reading")) for n, _ in LIMITS]
     vals = []
     for _, mins in LIMITS:
-        if mins not in data:
+        if not data.get(mins):
             vals.append(None)
             continue
         left, reset, idle = data[mins]
@@ -400,7 +406,7 @@ def load_settings(path):
         return s
     ok = {"interval_min": lambda v: type(v) is int and 1 <= v <= 240, "theme": lambda v: v in ("auto", "lt", "dk"),
           "lang": lambda v: v in ["auto"] + [k for k, _ in LANGS],
-          "topmost": lambda v: type(v) is bool, "folded": lambda v: type(v) is bool,
+          "topmost": lambda v: type(v) is bool, "folded": lambda v: type(v) is bool, "week_only": lambda v: type(v) is bool,
           "pos": lambda v: isinstance(v, list) and len(v) == 7 and v[4] in ("nw", "ne", "sw", "se")
           and all(type(n) in (int, float) and abs(n) < 1e6 for n in v[:4] + v[5:])}
     s.update({k: raw[k] for k, f in ok.items() if k in raw and f(raw[k])})
@@ -480,12 +486,15 @@ class App:
         return tr(self.lang(), key)
 
     def rescale(self):
-        """모니터 배율과 언어에 맞춰 치수와 글꼴을 다시 만든다. 바뀐 것이 없으면 False."""
-        s, lang = made = self.fixed_scale or (user32.GetDpiForWindow(self.hwnd) or 96) / 96, self.lang()
+        """모니터 배율과 언어, 줄 수에 맞춰 치수와 글꼴을 다시 만든다. 바뀐 것이 없으면 False."""
+        s, lang, one = made = self.fixed_scale or (user32.GetDpiForWindow(self.hwnd) or 96) / 96, self.lang(), self.set["week_only"]
         if made == getattr(self, "made", None):
             return False
         self.s, self.made = s, made
-        self.m = {k: max(1, round(v * s)) for k, v in G.items()}
+        self.m = m = {k: max(1, round(v * s)) for k, v in G.items()}
+        if one:                                      # 한 줄만큼 낮춘다
+            m["h"] -= m["head"] + m["head_bar"] + m["bar"] + m["bar_cap"] + m["cap"] + m["sep"]
+            m["f_h"] -= m["f_row"] + m["f_gap"]
         fam = set(tkfont.families(self.root))
         if {"Pretendard", "Pretendard Medium", "Pretendard SemiBold"} <= fam:
             # 배율이 낮으면 글자의 획이 1픽셀로 가늘어져서 보조 글자도 굵은 것을 쓴다
@@ -771,17 +780,32 @@ class App:
         if err is None:
             self.data, self.read_at, self.fails, self.clock_back = data, now, 0, False
             # 그 전에 초기화되는 한도가 있으면 초기화 직후에, 이미 지난 초기화 시각이 왔으면 곧 다시 읽는다
-            soon = [r + 3 if r + 3 > now else now + RETRY_SEC for _, r, idle in data.values() if not idle]
+            soon = [v[1] + 3 if v[1] + 3 > now else now + RETRY_SEC for v in data.values() if v and not v[2]]
             self.next_read = min([now + self.set["interval_min"] * 60] + soon)
+            self.set_rows(set(data) == {LIMITS[1][1]})
         else:
             self.fails += 1
             self.next_read = now + min(RETRY_MAX, RETRY_SEC * 2 ** min(self.fails - 1, 9))
         self.draw()
 
+    def set_rows(self, week_only):
+        """5시간 한도가 없으면 주간 한 줄만 보인다. 창은 붙어 있는 모서리를 지키며 낮아지거나 높아진다."""
+        if week_only == self.set["week_only"]:
+            return
+        self.go = None                               # 접고 펴는 중이었으면 끝난 모습으로 간다
+        self.set["week_only"] = week_only
+        self.rescale()
+        self.draw()
+        if self.drag:                                # 끄는 중에는 기억한 자리로 돌아가지 않는다
+            self.place(self.x, self.y)
+        else:
+            self.settle()
+        self.save()
+
     def stale(self, now):
         if self.data is None or self.clock_back:
             return True
-        passed = any(not idle and now > r + RESET_GRACE for _, r, idle in self.data.values())
+        passed = any(v and not v[2] and now > v[1] + RESET_GRACE for v in self.data.values())
         return passed or now > self.read_at + self.set["interval_min"] * 60 + GRACE_SEC
 
     def tick(self):
@@ -801,7 +825,7 @@ class App:
     # ── 그리기 ──
     def draw(self, view=None):
         now = time.time()
-        view = view or make_view(self.data, self.read_at, now, self.stale(now), bool(self.error), self.lang())
+        view = view or make_view(self.data, self.read_at, now, self.stale(now), bool(self.error), self.lang())[self.set["week_only"]:]
         th, folded, v = self.theme(), self.set["folded"], self.value()
         key = (repr(view), th, folded, self.s, v)
         if key == self.shown:

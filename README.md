@@ -34,6 +34,7 @@ pythonw limit-monitor.pyw
 - Blue: a lot left and the reset is close.
 - `Credits in use`: the limit is used up, and further use spends credits.
 - Only the `5h` bar is dimmed: the weekly limit (`7d`) is used up.
+- Only the `7d` bar is shown: the account has no 5-hour limit (Pro, for example).
 - Everything is dimmed: no new value could be read. Right-click to see why.
 
 Values are read from the Codex app every 3 minutes. No model is called, so checking does not use the limits.
@@ -76,6 +77,7 @@ pythonw limit-monitor.pyw
 - 파랑: 많이 남았는데 곧 초기화됨.
 - `크레딧 사용 중`: 한도를 다 써서, 더 쓰면 크레딧이 나감.
 - 5시간 막대만 흐림: 주간 한도를 다 씀.
+- 주간 막대만 보임: 5시간 한도가 없는 계정(예: Pro).
 - 전체가 흐림: 새 값을 읽지 못함. 이유는 오른쪽 클릭 메뉴에 나옴.
 
 값은 3분마다 Codex 앱에서 읽는다. 모델을 부르지 않으므로 한도를 쓰지 않는다.
