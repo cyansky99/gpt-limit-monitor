@@ -256,6 +256,7 @@ def make_view(data, read_at, now, stale, failed=False, lang="ko"):
 
 
 # ── 윈도우 ──
+NOWHERE = "+-32000+-32000"                           # 화면 밖
 user32, dwmapi, kernel32 = ctypes.windll.user32, ctypes.windll.dwmapi, ctypes.WinDLL("kernel32", use_last_error=True)
 user32.GetAncestor.restype = user32.FindWindowW.restype = user32.GetForegroundWindow.restype = wintypes.HWND
 user32.SetForegroundWindow.argtypes = user32.DestroyWindow.argtypes = [wintypes.HWND]
@@ -416,6 +417,7 @@ class App:
         self.clock_back = False
         self.shown = self.drag = self.go = None      # go: 접고 펴는 움직임 [처음 정도, 끝 정도, 시작한 때, 걸리는 시간]
         self.stepping = False
+        self.last = self.netting = None              # last: 방금 한 클릭 (누른 때, x, y). 더블클릭인지 가릴 때 쓴다
         self.menu_open, self.picked = False, queue.Queue()
 
         # Tk는 첫 창을 만들 때 스스로 활성화해 쓰던 창의 입력을 빼앗는다. 다 뜰 때까지만 활성화를 막는다
@@ -440,6 +442,15 @@ class App:
         root.deiconify()
         root.update_idletasks()
         self.style()
+        # 첫 클릭에 창이 접히면 두 번째 클릭이 창 밖에 떨어져 뒤의 다른 창을 누른다. 그 자리를 잠깐 덮어 대신 받는 보이지 않는 창
+        self.net = net = tk.Toplevel(root)
+        net.overrideredirect(True)
+        net.attributes("-alpha", .005, "-topmost", True)
+        net.geometry("1x1" + NOWHERE)
+        net.bind("<ButtonPress-1>", self.press_net)
+        net.update_idletasks()
+        h = user32.GetAncestor(net.winfo_id(), 2)
+        user32.SetWindowLongPtrW(h, -20, (user32.GetWindowLongPtrW(h, -20) | 0x08000080) & ~0x40000)
         user32.UnhookWindowsHookEx(hook)
         self.tick()
 
@@ -509,7 +520,12 @@ class App:
 
     def place_first(self):
         if self.set["pos"]:
-            return self.settle()
+            self.settle()
+        else:
+            self.go_corner()
+
+    def go_corner(self):
+        """처음 뜨는 자리(주 모니터의 오른쪽 아래)로 간다."""
         w, h = self.size()
         _, (l, t, r, b) = monitor_of(0, 0, 1, 1) or (0, (0, 0, 1280, 720))
         self.place(r - w - round(16 * self.s), b - h - round(16 * self.s))
@@ -615,11 +631,47 @@ class App:
         except OSError:
             pass                                     # 저장을 못 해도 창은 계속 쓴다
 
-    # ── 마우스 ──  끌면 옮기고, 끌지 않고 떼면 접거나 편다
+    # ── 마우스 ──  끌면 옮기고, 끌지 않고 떼면 접거나 편다. 더블클릭하면 처음 뜨는 자리로 간다
     def press(self, e):
+        last, self.last, now = self.last, None, perf_counter()
+        self.uncast()
         if self.menu_open:                           # 메뉴를 닫으려고 누른 것
             return
-        self.drag = [e.x_root, e.y_root, self.x, self.y, False]
+        if last and now - last[0] <= user32.GetDoubleClickTime() / 1000 \
+                and max(abs(e.x_root - last[1]), abs(e.y_root - last[2])) <= 5 * self.s:
+            return self.home()
+        self.drag = [e.x_root, e.y_root, self.x, self.y, False, now]
+
+    def press_net(self, e):
+        self.press(e)
+        self.drag = None                             # 더블클릭이 아니면 아무 일도 하지 않는다
+
+    def cast(self, x, y):
+        """창이 접혀서 x, y가 창 밖이 되면 더블클릭을 기다리는 동안 그 자리를 덮는다."""
+        w, h = self.size()
+        if self.x <= x < self.x + w and self.y <= y < self.y + h:
+            return
+        r = round(5 * self.s)
+        self.net.geometry(f"{2 * r + 1}x{2 * r + 1}+{x - r}+{y - r}")
+        self.net.lift()
+        self.netting = self.root.after(user32.GetDoubleClickTime(), self.uncast)
+
+    def uncast(self):
+        if self.netting:
+            self.root.after_cancel(self.netting)
+            self.netting = None
+            self.net.geometry("1x1" + NOWHERE)
+
+    def home(self):
+        """처음 뜨는 자리로 간다. 더블클릭의 첫 클릭이 접거나 편 것은 되돌린다."""
+        self.drag = self.go = None
+        self.set["folded"] = not self.set["folded"]
+        self.draw()
+        self.go_corner()
+        if self.rescale():                           # 배율이 다른 모니터에서 왔다
+            self.draw()
+            self.go_corner()
+        self.save()
 
     def move(self, e):
         if not self.drag:
@@ -635,7 +687,9 @@ class App:
         if not d:
             return
         if not d[4]:
-            return self.toggle()
+            self.last = d[5], e.x_root, e.y_root
+            self.toggle()
+            return self.cast(e.x_root, e.y_root)
         self.keep(self.rescale)                      # 배율이 다른 모니터로 옮겼을 수 있다
         self.settle()
         self.draw()

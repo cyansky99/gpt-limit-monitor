@@ -23,6 +23,7 @@ pythonw limit-monitor.pyw
 | Action | Result |
 |---|---|
 | Click | Expand or collapse |
+| Double-click | Move back to the bottom right |
 | Drag | Move |
 | Right-click | Refresh, refresh interval, theme, language, always on top, quit |
 
@@ -64,6 +65,7 @@ pythonw limit-monitor.pyw
 | 동작 | 결과 |
 |---|---|
 | 클릭 | 접기, 펼치기 |
+| 더블클릭 | 오른쪽 아래 처음 자리로 돌아가기 |
 | 끌기 | 옮기기 |
 | 오른쪽 클릭 | 새로 읽기, 읽는 간격, 창 색, 언어, 항상 위에 두기, 끝내기 |
 
