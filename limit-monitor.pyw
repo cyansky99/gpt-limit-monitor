@@ -101,8 +101,8 @@ def states(a, b, c, d):
     x, y = one(a, b), one(c, d)
     if y == "zero":
         x = "off"                                   # 주간을 다 쓰면 5시간이 남아도 쓸 수 없다
-    elif x == "waste" and c is not None and d < c:
-        x = "ok"                                    # 주간이 모자라면 5시간을 다 쓰라고 하지 않는다
+    elif x == "waste" and y == "short":
+        x = "ok"                                    # 주간이 빨강이면 5시간을 다 쓰라고 하지 않는다
     return x, y
 
 
