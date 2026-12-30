@@ -244,6 +244,8 @@ def make_view(data, read_at, now, stale, failed=False, lang="ko"):
         vals.append((None if idle else min(100., rest / (mins * 60) * 100), left, rest))
     known = [v if v else (None, 100, 0) for v in vals]
     st = states(known[0][0], known[0][1], known[1][0], known[1][1])
+    if vals[1] is None and st[0] == "waste":
+        st = ("ok", st[1])
     out = []
     for (name, mins), v, s in zip(LIMITS, vals, st):
         name = tr(lang, name)

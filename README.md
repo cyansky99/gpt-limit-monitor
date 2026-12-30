@@ -2,6 +2,8 @@
 
 A small floating window for Windows that shows what is left of the GPT 5-hour and weekly limits. Made for GPT Edu. In English or Korean, following the Windows display language.
 
+It shows only the 5-hour and weekly limits. Monthly credits, and credits spent separately from these limits (such as Chat reasoning), are not shown.
+
 ![Expanded and collapsed windows](docs/screenshot.png)
 
 ## Requirements
@@ -48,6 +50,8 @@ Values are read from the Codex app every 3 minutes. No model is called, so check
 # 한국어
 
 GPT의 5시간 한도와 주간 한도가 얼마나 남았는지 보여 주는 윈도우용 플로팅 창. GPT Edu 기준으로 만들었다. 윈도우 표시 언어에 따라 한국어나 영어로 나온다.
+
+5시간·주간 한도만 보여 준다. 월간 크레딧과, Chat 추론처럼 한도와 따로 나가는 크레딧은 보이지 않는다.
 
 ![펼친 창과 접은 창](docs/screenshot-ko.png)
 
